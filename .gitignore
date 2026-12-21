@@ -1,0 +1,5 @@
+/data/*
+*.html
+2026_files
+__pycache__
+*.csv
