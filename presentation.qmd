@@ -1,0 +1,136 @@
+---
+title: "2026"
+author: "Danny Garside"
+format: revealjs
+---
+
+## Things Danny says
+
+::: {.incremental}
+1. Hi, I'm Danny
+2. In my spare time I write github issues
+3. My todo list has 413 items on it # TODO Add a live count number
+4. ... and that's fine and doesn't particularly stress me out.
+:::
+
+## Quarto
+
+Quarto enables you to weave together content and executable code into a finished presentation. To learn more about Quarto presentations see <https://quarto.org/docs/presentations/>.
+
+## Bullets
+
+When you click the **Render** button a document will be generated that includes:
+
+- Content authored with markdown
+- Output from executable code
+
+## Code
+
+When you click the **Render** button a presentation will be generated that includes both content and the output of embedded code. You can embed code like this:
+
+```{python}
+#| label: todo-stats
+#| echo: false
+import importlib, sys
+from pathlib import Path
+
+here = Path.cwd()                    # the .qmd's directory during render
+sys.path.insert(0, str(here))        # so `import todo_stats` finds the file
+
+import todo_stats
+
+todo_stats.main([str(here / "data" / "journals_temp")])   # prints the table straight into the slide
+```
+
+##
+
+```{python}
+#| label: todo-trend
+#| echo: false
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
+
+df = pd.read_csv("todo_history2.csv")
+df["timestamp"] = (pd.to_datetime(df["timestamp"], utc=True)
+                     .dt.tz_convert("Europe/Berlin").dt.tz_localize(None))
+df = df[(df.timestamp >= "2026-01-01") & (df.timestamp < "2027-01-01")].sort_values("timestamp")
+
+fig, ax = plt.subplots(figsize=(9, 4))
+ax.step(df.timestamp, df["TODO"], where="post", lw=1.5)
+ax.plot(df.timestamp, df["TODO"], "o", ms=3)
+ax.set(ylabel="open TODO items", title="TODOs over 2026")
+ax.xaxis.set_major_locator(mdates.MonthLocator())
+ax.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
+ax.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+---
+
+```{python}
+#| label: todo-trend2
+#| echo: false
+import pandas as pd
+import plotly.graph_objects as go
+from IPython.display import HTML, display
+
+df = pd.read_csv("todo_history.csv")
+df["timestamp"] = (pd.to_datetime(df["timestamp"], utc=True)
+                     .dt.tz_convert("Europe/Berlin").dt.tz_localize(None))
+df = df[(df.timestamp >= "2026-01-01") & (df.timestamp < "2027-01-01")].sort_values("timestamp")
+
+fig = go.Figure(go.Scatter(
+    x=df.timestamp, y=df["TODO"],
+    mode="lines+markers", line=dict(shape="hv", width=2), marker=dict(size=6),
+    customdata=df[["commit"]].values,
+    hovertemplate="%{x|%d %b %Y} — TODO: %{y}<extra></extra>",
+    name="TODO",
+))
+fig.update_layout(
+    height=420, margin=dict(l=50, r=20, t=20, b=40),
+    xaxis=dict(tickformat="%b"), yaxis_title="open TODO items",
+    hovermode="closest", dragmode=False,
+)
+
+plot_html = fig.to_html(full_html=False, include_plotlyjs="cdn",
+                        div_id="todo-plot", config={"displayModeBar": False})
+
+script = """
+<div id="todo-click" style="text-align:center;font-size:1.05em;min-height:1.6em;">
+  click a point
+</div>
+<script>
+(function () {
+  var el = document.getElementById('todo-plot');
+  var out = document.getElementById('todo-click');
+  function attach() {
+    if (!window.Plotly || !el || !el.data) { return setTimeout(attach, 100); }
+    el.on('plotly_click', function (d) {
+      var p = d.points[0];
+      var dt = new Date(p.x);
+      out.textContent = dt.toLocaleDateString('en-GB',
+          {day:'2-digit', month:'short', year:'numeric'})
+        + '   TODO: ' + p.y + '   (' + p.customdata[0] + ')';
+    });
+    // revealjs lays slides out hidden; re-fit when this slide appears
+    if (window.Reveal) Reveal.on('slidechanged', function () { Plotly.Plots.resize(el); });
+  }
+  attach();
+})();
+</script>
+"""
+display(HTML(plot_html + script))
+```
+
+
+---
+
+```bash
+#| eval: false
+.venv\Scripts\python.exe code\git_history.py data\notebook --notes-root journals --since 2026-01-01 --until 2026-12-31 --start 2026-01-01 --end 2026-12-31 --csv todo_history.csv
+
+
+```
+

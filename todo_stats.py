@@ -1,68 +1,87 @@
-# Note: written by LLM
-
 #!/usr/bin/env python3
-"""Count '- TODO' / '- DONE' / '- DOING' ... lines per YYYY_MM_DD.md file.
+"""Count '- TODO' / '- DONE' / ... lines per YYYY_MM_DD.md file.
 
-Usage:
     python todo_stats.py notes/
-    python todo_stats.py notes/ -r --csv stats.csv
-    python todo_stats.py notes/ -s TODO,DONE,DOING,BLOCKED,WAITING
+    python todo_stats.py notes/ --start 2026-01-01 --end 2026-06-30
+    python todo_stats.py notes/ --statuses TODO,DONE,DOING --csv stats.csv
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import datetime as dt
 import re
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Iterator
 
-DEFAULT_STATUSES = "TODO,DONE,DOING,WAITING,PAUSED,DECIDE"
-FILENAME_RE = re.compile(r"\d{4}_\d{2}_\d{2}\.md")
+DEFAULT_STATUSES = "TODO,DONE,DOING,BLOCKED,NOTE"
+FILENAME_RE = re.compile(r"(\d{4})_(\d{2})_(\d{2})\.md")
 
 
 def build_regex(statuses: tuple[str, ...]) -> re.Pattern[str]:
-    # Longest first, so e.g. "DOING" can never be shadowed by a shorter prefix.
     names = "|".join(re.escape(s) for s in sorted(statuses, key=len, reverse=True))
-    # leading spaces/tabs allowed; "-" then optional whitespace; status must not
-    # run into more word characters (so "TODOs" or "DONE-ish" don't count)
-    return re.compile(rf"^[ \t]*-\s*(?P<status>{names})(?!\w)", re.IGNORECASE)
+    return re.compile(rf"^[ \t]*-\s*(?P<status>{names})(?!\w)")  # case-SENSITIVE
 
 
-def find_files(root: Path, recursive: bool) -> list[Path]:
-    globber = root.rglob if recursive else root.glob
-    files = [p for p in globber("*.md") if p.is_file() and FILENAME_RE.fullmatch(p.name)]
-    return sorted(files, key=lambda p: (p.name, str(p.parent)))
+def file_date(path: Path) -> dt.date | None:
+    m = FILENAME_RE.fullmatch(path.name)
+    if not m:
+        return None
+    try:
+        return dt.date(int(m[1]), int(m[2]), int(m[3]))
+    except ValueError:                       # e.g. 2026_13_40.md
+        return None
 
 
-def count_statuses(path: Path, rx: re.Pattern[str], statuses: tuple[str, ...]) -> Counter[str]:
+def date_in_range(d: dt.date | None, start, end) -> bool:
+    if d is None:
+        return False
+    if start is not None and d < start:
+        return False
+    if end is not None and d > end:
+        return False
+    return True
+
+
+def iter_note_files(root: Path, start=None, end=None) -> Iterator[Path]:
+    """Every YYYY_MM_DD.md anywhere below root whose date is in [start, end]."""
+    for path in sorted(root.rglob("*.md")):
+        if path.is_file() and date_in_range(file_date(path), start, end):
+            yield path
+
+
+def count_statuses_text(text: str, rx: re.Pattern[str], statuses: tuple[str, ...]) -> Counter[str]:
     counts: Counter[str] = Counter({s: 0 for s in statuses})
-    with path.open(encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            m = rx.match(line)
-            if m:
-                counts[m.group("status").upper()] += 1
+    for line in text.splitlines():
+        m = rx.match(line)
+        if m:
+            counts[m["status"]] += 1
     return counts
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Count status-tagged bullet lines per YYYY_MM_DD.md file.")
-    ap.add_argument("dir", nargs="?", default=".", type=Path, help="directory to scan (default: .)")
-    ap.add_argument("-r", "--recursive", action="store_true", help="descend into subdirectories")
+    ap = argparse.ArgumentParser(description="Count status-tagged bullets per YYYY_MM_DD.md file.")
+    ap.add_argument("dir", nargs="?", default=".", type=Path)
+    ap.add_argument("--start", type=dt.date.fromisoformat, metavar="YYYY-MM-DD",
+                    help="only note files dated on/after this day")
+    ap.add_argument("--end", type=dt.date.fromisoformat, metavar="YYYY-MM-DD",
+                    help="only note files dated on/before this day")
     ap.add_argument("-s", "--statuses", default=DEFAULT_STATUSES,
-                    help="comma-separated statuses to count (default: %(default)s)")
-    ap.add_argument("--csv", type=Path, metavar="FILE", help="also write the table to a CSV file")
+                    help="comma-separated statuses (default: %(default)s)")
+    ap.add_argument("--csv", type=Path, metavar="FILE")
     args = ap.parse_args(argv)
 
-    statuses = tuple(dict.fromkeys(s.strip().upper() for s in args.statuses.split(",") if s.strip()))
+    statuses = tuple(dict.fromkeys(s.strip() for s in args.statuses.split(",") if s.strip()))
     if not statuses:
         ap.error("no statuses given")
     rx = build_regex(statuses)
 
-    files = find_files(args.dir, args.recursive)
+    files = list(iter_note_files(args.dir, args.start, args.end))
     if not files:
-        print(f"No YYYY_MM_DD.md files found under {args.dir.resolve()}", file=sys.stderr)
+        print(f"No matching YYYY_MM_DD.md files under {args.dir.resolve()}", file=sys.stderr)
         return 1
 
     header = ["file", *statuses, "total"]
@@ -70,10 +89,12 @@ def main(argv: list[str] | None = None) -> int:
     totals: Counter[str] = Counter({s: 0 for s in statuses})
 
     for path in files:
-        counts = count_statuses(path, rx, statuses)
+        counts = count_statuses_text(
+            path.read_text(encoding="utf-8", errors="replace"), rx, statuses)
         totals.update(counts)
-        name = path.name if path.parent == args.dir else str(path.relative_to(args.dir))
-        rows.append([name, *(str(counts[s]) for s in statuses), str(sum(counts.values()))])
+        rel = path.relative_to(args.dir)
+        label = path.name if rel.parent == Path(".") else str(rel)
+        rows.append([label, *(str(counts[s]) for s in statuses), str(sum(counts.values()))])
 
     rows.append(["TOTAL", *(str(totals[s]) for s in statuses), str(sum(totals.values()))])
 
@@ -88,7 +109,6 @@ def main(argv: list[str] | None = None) -> int:
         with args.csv.open("w", newline="", encoding="utf-8") as fh:
             csv.writer(fh).writerows(rows)
         print(f"\nWrote {args.csv}")
-
     return 0
 
 
