@@ -19,7 +19,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Iterator
 
-DEFAULT_STATUSES = "TODO,DONE,DOING,BLOCKED,NOTE"
+DEFAULT_STATUSES = "TODO,DOING,DONE,WAITING,DECIDE,DECIDED,LATER,NEXT"
 FILENAME_RE = re.compile(r"(\d{4})_(\d{2})_(\d{2})\.md")
 
 

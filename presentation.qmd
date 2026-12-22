@@ -1,34 +1,58 @@
 ---
 title: "2026"
 author: "Danny Garside"
-format: revealjs
+format:
+  revealjs:
+    fig-width: 6.5
+    fig-height: 3.7
+    fig-format: svg
 ---
 
-## Things Danny says
+```{python}
+#| label: setup
+#| include: false
+import math
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+import pandas as pd
 
-::: {.incremental}
-1. Hi, I'm Danny
-2. In my spare time I write github issues
-3. My todo list has 413 items on it # TODO Add a live count number
-4. ... and that's fine and doesn't particularly stress me out.
-:::
+mpl.rcParams.update({"font.size": 14, "axes.labelsize": 15,
+                     "xtick.labelsize": 10, "ytick.labelsize": 10})
 
-## Quarto
+# keep the saved SVG exactly the canvas size (no tight bbox crop), so every
+# figure comes out with the same dimensions and aspect ratio
+from matplotlib_inline.backend_inline import set_matplotlib_formats
+set_matplotlib_formats("svg", bbox_inches=None)
 
-Quarto enables you to weave together content and executable code into a finished presentation. To learn more about Quarto presentations see <https://quarto.org/docs/presentations/>.
+FIGSIZE = (6.5, 3.7)          # matches fig-width / fig-height in the YAML
 
-## Bullets
+# 2026 month bins: labels sit at the centre of each month, not on the 1st
+MONTH_STARTS  = pd.date_range("2026-01-01", "2026-12-01", freq="MS")
+MONTH_CENTRES = MONTH_STARTS + pd.to_timedelta(
+    (MONTH_STARTS.days_in_month - 1) / 2, unit="D")
+MONTH_LABELS  = [d.strftime("%b") for d in MONTH_STARTS]
 
-When you click the **Render** button a document will be generated that includes:
+# line chart spans Jan 1 .. Dec 31
+LINE_XLIM = (pd.Timestamp("2026-01-01"), pd.Timestamp("2026-12-31"))
+# bars are 1 day wide and centred on the day, so pad by half a day either side
+BAR_XLIM  = (pd.Timestamp("2025-12-31 12:00"), pd.Timestamp("2026-12-31 12:00"))
 
-- Content authored with markdown
-- Output from executable code
 
-## Code
+def style_axes(ax, xlim, ylabel, ymax=None):
+    """Common axes styling: identical limits, ticks and grid on every plot."""
+    ax.set_xlim(*xlim)
+    if ymax is not None:
+        ax.set_ylim(0, ymax)
+    ax.set_xticks(MONTH_CENTRES)
+    ax.set_xticklabels(MONTH_LABELS)
+    ax.set_ylabel(ylabel)
+    ax.grid(True, which="major", axis="both", alpha=0.4, linewidth=0.6)
+    ax.set_axisbelow(True)          # grid behind the bars / line
+```
 
-When you click the **Render** button a presentation will be generated that includes both content and the output of embedded code. You can embed code like this:
 
 ```{python}
+#| eval: false
 #| label: todo-stats
 #| echo: false
 import importlib, sys
@@ -42,27 +66,49 @@ import todo_stats
 todo_stats.main([str(here / "data" / "journals_temp")])   # prints the table straight into the slide
 ```
 
+<!--
+.venv\Scripts\python.exe code\git_history.py data\notebook --notes-root journals --since 2026-01-01 --until 2026-12-31 --start 2016-01-01 --end 2026-12-31 --csv todo_history.csv
+-->
+
+
+```{python}
+#| label: setup-todo-count
+#| echo: false
+#| include: false
+import pandas as pd
+
+todo = pd.read_csv("todo_history2.csv")
+todo["timestamp"] = (pd.to_datetime(todo["timestamp"], utc=True)
+                       .dt.tz_convert("Europe/Berlin").dt.tz_localize(None))
+todo = (todo[(todo.timestamp >= "2026-01-01")
+             & (todo.timestamp < "2027-01-01")]
+        .sort_values("timestamp"))
+
+todo_latest = int(todo["TODO"].iloc[-1])      # e.g. 413
+todo_latest_s = f"{todo_latest:,}"            # "413" / "1,204" with separators
+```
+
+## Things Danny says
+
+::: {.incremental}
+1. Hi, I'm Danny
+2. In my spare time I write github issues
+3. My todo list has `{python} todo_latest_s` items on it
+4. ... and that's fine.
+:::
+
+
+
 ##
 
 ```{python}
 #| label: todo-trend
 #| echo: false
-import pandas as pd
 import matplotlib.pyplot as plt
-import matplotlib.dates as mdates
-
-df = pd.read_csv("todo_history2.csv")
-df["timestamp"] = (pd.to_datetime(df["timestamp"], utc=True)
-                     .dt.tz_convert("Europe/Berlin").dt.tz_localize(None))
-df = df[(df.timestamp >= "2026-01-01") & (df.timestamp < "2027-01-01")].sort_values("timestamp")
-
-fig, ax = plt.subplots(figsize=(9, 4))
-ax.step(df.timestamp, df["TODO"], where="post", lw=1.5)
-ax.plot(df.timestamp, df["TODO"], "o", ms=3)
-ax.set(ylabel="open TODO items", title="TODOs over 2026")
-ax.xaxis.set_major_locator(mdates.MonthLocator())
-ax.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
-ax.grid(alpha=0.3)
+fig, ax = plt.subplots(figsize=FIGSIZE)
+ax.step(todo.timestamp, todo["TODO"], where="post", lw=1.5, color="black")
+#ax.plot(todo.timestamp, todo["TODO"], "o", ms=3, color="black")
+style_axes(ax, LINE_XLIM, "open TODOs")
 plt.tight_layout()
 plt.show()
 ```
@@ -70,67 +116,96 @@ plt.show()
 ---
 
 ```{python}
-#| label: todo-trend2
+#| label: todo-per-day-data
 #| echo: false
+#| include: false
+import os, subprocess, sys
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
-import plotly.graph_objects as go
-from IPython.display import HTML, display
 
-df = pd.read_csv("todo_history.csv")
-df["timestamp"] = (pd.to_datetime(df["timestamp"], utc=True)
-                     .dt.tz_convert("Europe/Berlin").dt.tz_localize(None))
-df = df[(df.timestamp >= "2026-01-01") & (df.timestamp < "2027-01-01")].sort_values("timestamp")
+STATUSES = ["TODO", "DOING", "DONE", "WAITING", "DECIDE", "DECIDED", "LATER", "NEXT"]
 
-fig = go.Figure(go.Scatter(
-    x=df.timestamp, y=df["TODO"],
-    mode="lines+markers", line=dict(shape="hv", width=2), marker=dict(size=6),
-    customdata=df[["commit"]].values,
-    hovertemplate="%{x|%d %b %Y} — TODO: %{y}<extra></extra>",
-    name="TODO",
-))
-fig.update_layout(
-    height=420, margin=dict(l=50, r=20, t=20, b=40),
-    xaxis=dict(tickformat="%b"), yaxis_title="open TODO items",
-    hovermode="closest", dragmode=False,
+here     = Path.cwd()
+csvp     = here / "todo_per_day.csv"
+script   = here / "code" / "todo_stats.py"
+journals = here / "data" / "notebook" / "journals"
+
+_no_window = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+proc = subprocess.run(
+    [sys.executable, str(script), str(journals),
+     "--start", "2026-01-01", "--end", "2026-12-31",
+     "--statuses", ",".join(STATUSES),
+     "--csv", str(csvp)],
+    capture_output=True, text=True, encoding="utf-8", errors="replace",
+    creationflags=_no_window,
 )
+if proc.returncode:
+    print("todo_stats.py failed; keeping existing CSV\n", proc.stderr)
 
-plot_html = fig.to_html(full_html=False, include_plotlyjs="cdn",
-                        div_id="todo-plot", config={"displayModeBar": False})
+raw = pd.read_csv(csvp)
+raw = raw[raw["file"] != "TOTAL"].copy()
 
-script = """
-<div id="todo-click" style="text-align:center;font-size:1.05em;min-height:1.6em;">
-  click a point
-</div>
-<script>
-(function () {
-  var el = document.getElementById('todo-plot');
-  var out = document.getElementById('todo-click');
-  function attach() {
-    if (!window.Plotly || !el || !el.data) { return setTimeout(attach, 100); }
-    el.on('plotly_click', function (d) {
-      var p = d.points[0];
-      var dt = new Date(p.x);
-      out.textContent = dt.toLocaleDateString('en-GB',
-          {day:'2-digit', month:'short', year:'numeric'})
-        + '   TODO: ' + p.y + '   (' + p.customdata[0] + ')';
-    });
-    // revealjs lays slides out hidden; re-fit when this slide appears
-    if (window.Reveal) Reveal.on('slidechanged', function () { Plotly.Plots.resize(el); });
-  }
-  attach();
-})();
-</script>
-"""
-display(HTML(plot_html + script))
+raw["date"] = pd.to_datetime(raw["file"].map(lambda p: Path(p).stem),
+                             format="%Y_%m_%d", errors="coerce")
+raw = raw.dropna(subset=["date"])
+
+for s in STATUSES:
+    if s not in raw:
+        raw[s] = 0
+
+daily = raw.groupby("date")[STATUSES].sum()
+days  = pd.date_range("2026-01-01", "2026-12-31", freq="D")
+daily = daily.reindex(days, fill_value=0)
+
+# only categories that actually occur somewhere in the year
+totals = daily[STATUSES].sum().astype(int)
+used   = [s for s in STATUSES if totals[s] > 0]
+
+# the "final line" as text, restricted to the categories we plot
+cells = [f"{s} {totals[s]}" for s in used] + [f"TOTAL {int(totals[used].sum())}"]
+total_line = "   ".join(cells)
 ```
 
+```{python}
+#| label: todo-per-day-total
+#| echo: false
+import matplotlib.pyplot as plt
+
+daily_total = daily[used].sum(axis=1)
+
+fig, ax = plt.subplots(figsize=FIGSIZE)
+ax.bar(daily.index, daily_total, width=1.0, linewidth=0, color="black")
+style_axes(ax, BAR_XLIM, "number of items", ymax=30)
+plt.tight_layout()
+plt.show()
+```
 
 ---
 
-```bash
-#| eval: false
-.venv\Scripts\python.exe code\git_history.py data\notebook --notes-root journals --since 2026-01-01 --until 2026-12-31 --start 2026-01-01 --end 2026-12-31 --csv todo_history.csv
+```{python}
+#| label: todo-per-day-stacked
+#| echo: false
+import math
+import numpy as np
+import matplotlib.pyplot as plt
 
+fig, ax = plt.subplots(figsize=FIGSIZE)
+bottom = np.zeros(len(daily))
+for s in used:
+    ax.bar(daily.index, daily[s], bottom=bottom, width=1.0,
+           linewidth=0, label=s)
+    bottom += daily[s].to_numpy()
 
+style_axes(ax, BAR_XLIM, "number of items", ymax=30)
+ax.legend(ncol=max(1, math.ceil(len(used) / 2)),   # => two rows
+          loc="upper left", fontsize=8, frameon=False)
+plt.tight_layout()
+plt.show()
 ```
 
+---
+
+`{python} total_line`
