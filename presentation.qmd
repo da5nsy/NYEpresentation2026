@@ -277,7 +277,7 @@ PLOT_H   = 550.0                    # 570px height minus the 10px margins
 P        = NODE_PAD / PLOT_H        # padding as a fraction of plot height
 
 GHOST    = "__ghost__"              # invisible node that soaks up the Jan flow
-
+EPS      = 1e-6                     # keeps a node "real" to plotly (value > 0)
 
 def stack(keys, heights, gap=P):
     """top edge (0..1) of each key, stacked downward with gap `gap`."""
@@ -292,7 +292,7 @@ RIGHT_FULL  = {r: sum(n for (_, rr), n in flows.items() if rr == r)
                for r in RIGHT_KEYS}
 RIGHT_SINCE = {r: sum(n for (l, rr), n in flows.items()
                       if l == "since_jan" and rr == r) for r in RIGHT_KEYS}
-S_TOTAL = sum(n for (l, _), n in flows.items() if l == "since_jan")
+S_TOTAL = sum(n for l, _, n in FULL_LINKS if l == "since_jan")
 O_TOTAL = sum(n for l, _, n in FULL_LINKS if l == "open_jan")
 TOTAL   = S_TOTAL + O_TOTAL
 
@@ -330,15 +330,19 @@ try:
 except Exception:
     _SORT_KW = {}
 
-
 def build_fig(show_open: bool) -> go.Figure:
-    keys  = ["open_jan", "since_jan"] + list(RIGHT_KEYS) + [GHOST]
+    keys = ["open_jan", "since_jan"] + list(RIGHT_KEYS) + [GHOST]
+
     if show_open:
-        links = FULL_LINKS + [("open_jan", GHOST, 0)]   # keeps ghost in right column
+        links = list(FULL_LINKS) + [("open_jan", GHOST, EPS)]
         ypos  = Y_FULL
         shown = set(keys) - {GHOST}
     else:
-        links = SINCE_LINKS + [("open_jan", GHOST, O_TOTAL)]
+        links  = list(SINCE_LINKS) + [("open_jan", GHOST, O_TOTAL)]
+        # any status with no since-Jan flow gets a hairline link, so that
+        # plotly sees the same 7 nodes in the right column on both slides
+        links += [("since_jan", r, EPS)
+                  for r in RIGHT_KEYS if RIGHT_SINCE[r] == 0]
         ypos  = dict(Y_FULL)
         ypos.update(Y_SINCE)
         shown = {"since_jan"} | {r for r in RIGHT_KEYS if RIGHT_SINCE[r] > 0}
@@ -352,7 +356,6 @@ def build_fig(show_open: bool) -> go.Figure:
     fig = go.Figure(go.Sankey(
         arrangement="fixed",
         node=dict(
-            # right-hand labels are annotations, drawn separately below
             label=[NODE_LABEL.get(k, "") if (k in shown and k not in RIGHT_KEYS)
                    else "" for k in keys],
             color=[NODE_COLOR.get(k, "rgba(0,0,0,0)") if k in shown
@@ -366,8 +369,9 @@ def build_fig(show_open: bool) -> go.Figure:
             source=[idx[l] for l, _, _ in links],
             target=[idx[r] for _, r, _ in links],
             value=[n for _, _, n in links],
-            color=["rgba(0,0,0,0)" if (r == GHOST or not show_open and l == "open_jan")
-                   else rgba(LEFT_COLOR[l]) for l, r, _ in links],
+            color=["rgba(0,0,0,0)"
+                   if (r == GHOST or n <= EPS or (not show_open and l == "open_jan"))
+                   else rgba(LEFT_COLOR[l]) for l, r, n in links],
             **_SORT_KW,
         ),
     ))
