@@ -16,8 +16,12 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import pandas as pd
 
-mpl.rcParams.update({"font.size": 14, "axes.labelsize": 15,
-                     "xtick.labelsize": 10, "ytick.labelsize": 10})
+mpl.rcParams.update({
+    "font.family": "sans-serif",
+    "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],   # same stack as plotly
+    "font.size": 14, "axes.labelsize": 15,
+    "xtick.labelsize": 10, "ytick.labelsize": 10,
+})
 
 # keep the saved SVG exactly the canvas size (no tight bbox crop), so every
 # figure comes out with the same dimensions and aspect ratio
@@ -112,6 +116,11 @@ import plotly.graph_objects as go
 import plotly.io as pio
 
 pio.renderers.default = "notebook"
+
+SANK_W    = 1000                 # canvas width in px
+MPL_W_IN  = 6.5                  # fig-width in the YAML
+PX_PER_PT = SANK_W / (MPL_W_IN * 72)   # ≈ 2.14
+SANK_FONT = 22                   # px; see below for how to choose
 
 _no_window = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 REPO    = Path.cwd() / "data" / "notebook"
@@ -310,20 +319,25 @@ TOP_LEFT = stack(["open_jan", "since_jan"], H_LEFT)
 H_FULL  = {r: RIGHT_FULL[r]  * KY for r in RIGHT_KEYS}
 H_SINCE = {r: RIGHT_SINCE[r] * KY for r in RIGHT_KEYS}
 
-TOP_RIGHT = stack(RIGHT_KEYS, H_FULL)
-TOP_GHOST = TOP_RIGHT[RIGHT_KEYS[-1]] + H_FULL[RIGHT_KEYS[-1]] + P
+TOP_RIGHT    = stack(RIGHT_KEYS, H_FULL)
+BOTTOM_RIGHT = {r: TOP_RIGHT[r] + H_FULL[r] for r in RIGHT_KEYS}
 
 Y_FULL = {k: TOP_LEFT[k] + H_LEFT[k] / 2 for k in TOP_LEFT}
 Y_FULL.update({r: TOP_RIGHT[r] + H_FULL[r] / 2 for r in RIGHT_KEYS})
-Y_FULL[GHOST] = TOP_GHOST                      # height 0 on slide 2
+Y_FULL[GHOST] = 1 - P                 # eps-tall; parked on the bottom edge
 
-Y_SINCE = {r: TOP_RIGHT[r] + H_SINCE[r] / 2 for r in RIGHT_KEYS}
-Y_SINCE[GHOST] = TOP_GHOST + (O_TOTAL * KY) / 2
+# slide 1: same BOTTOMS as slide 2 (not tops). since_jan sits in the bottom
+# slot of each bar, so this is what keeps it still; slide 2's extra height
+# (the Jan share) is added above.
+Y_SINCE = {r: BOTTOM_RIGHT[r] - H_SINCE[r] / 2 for r in RIGHT_KEYS}
+Y_SINCE[GHOST] = P + (O_TOTAL * KY) / 2   # the space freed at the top
 
 SINCE_LINKS = [(l, r, n) for l, r, n in FULL_LINKS if l == "since_jan"]
 
-LABEL_X = 0.952                     # paper x where the right labels end
-
+LABEL_X = 0.955          # paper x, just right of the bars (bars centred at 0.93)
+LABEL_Y = {r: (Y_SINCE[r] if RIGHT_SINCE[r] > 0 else Y_FULL[r])
+           for r in RIGHT_KEYS}   # slide-1 ribbon centres; fallback for
+                                  # statuses that exist only on slide 2
 try:
     import plotly as _pl
     _SORT_KW = {"sort": "input"} if int(_pl.__version__.split(".")[0]) >= 7 else {}
@@ -351,7 +365,7 @@ def build_fig(show_open: bool) -> go.Figure:
     links = sorted(links, key=lambda t: (ypos[t[0]], ypos[t[1]]))
 
     idx  = {k: i for i, k in enumerate(keys)}
-    xpos = {k: 0.02 if k in ("open_jan", "since_jan") else 0.98 for k in keys}
+    xpos = {k: 0.02 if k in ("open_jan", "since_jan") else 0.93 for k in keys}
 
     fig = go.Figure(go.Sankey(
         arrangement="fixed",
@@ -376,24 +390,24 @@ def build_fig(show_open: bool) -> go.Figure:
         ),
     ))
 
-    # right-hand labels: annotations, pinned to the slide-2 centre, so the
-    # text is pixel-identical on both slides
+    # right-hand labels: annotations, pinned to the slide-1 ribbon centres, so
+    # the text is pixel-identical on both slides
     fig.update_layout(annotations=[
-        dict(x=LABEL_X, xref="paper", xanchor="right",
-             y=1 - Y_FULL[r], yref="paper", yanchor="middle",
+        dict(x=LABEL_X, xref="paper", xanchor="left",
+             y=1 - LABEL_Y[r], yref="paper", yanchor="middle",
              text=r, showarrow=False,
-             font=dict(size=15, color="black", family="sans-serif"))
+             font=dict(size=SANK_FONT, color="black",
+                       family="Arial, Helvetica, sans-serif"))
         for r in RIGHT_KEYS if show_open or RIGHT_SINCE[r] > 0
     ])
 
     fig.update_layout(
-        font=dict(size=15, color="black", family="sans-serif"),
-        margin=dict(l=10, r=10, t=10, b=10),
+        font=dict(size=SANK_FONT, color="black", family="Arial, Helvetica, sans-serif"),
+        margin=dict(l=10, r=160, t=10, b=10),
         width=1000, height=570,
         paper_bgcolor="white",
     )
     return fig
-
 
 sankey_since = build_fig(False)
 sankey_all   = build_fig(True)
