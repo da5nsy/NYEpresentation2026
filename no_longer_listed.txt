@@ -1,0 +1,7 @@
+# Open at snapshot 8ab213a92d (2026-01-08T14:09:55+00:00)
+# but no longer present in the current notes
+# path:lineno<TAB>status<TAB>text<TAB>matched-key
+
+journals/2024_07_30.md:23	TODO		<empty:journals/2024_07_30.md:23>
+journals/2025_07_19.md:64	TODO	Fill in	fill in
+journals/2025_08_25.md:113	DOING	Finish the bits from [[Sussex University/postdoc job]] #ARCTIC #important	finish the bits from [[sussex university/postdoc job]]

@@ -48,6 +48,18 @@ def style_axes(ax, xlim, ylabel, ymax=None):
     ax.set_ylabel(ylabel)
     ax.grid(True, which="major", axis="both", alpha=0.4, linewidth=0.6)
     ax.set_axisbelow(True)          # grid behind the bars / line
+    
+STATUS_ORDER = ["TODO", "DOING", "DONE", "WAITING", "LATER", "CANCELLED"]
+
+STATUS_COLORS = {
+    "TODO":      "#d62728",
+    "DOING":     "#ff7f0e",
+    "DONE":      "#2ca02c",
+    "WAITING":   "#9467bd",
+    "LATER":     "#bcbd22",
+    "CANCELLED": "#000000",
+}
+
 ```
 
 
@@ -88,6 +100,285 @@ todo_latest = int(todo["TODO"].iloc[-1])      # e.g. 413
 todo_latest_s = f"{todo_latest:,}"            # "413" / "1,204" with separators
 ```
 
+```{python}
+#| label: sankey-data
+#| echo: false
+#| include: false
+import io, os, re, subprocess, tarfile
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import plotly.graph_objects as go
+import plotly.io as pio
+
+pio.renderers.default = "notebook"
+
+_no_window = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+REPO    = Path.cwd() / "data" / "notebook"
+OUT_TXT = Path.cwd() / "no_longer_listed.txt"
+NOTES   = "journals"
+
+SANK_STATUSES = ["TODO", "DOING", "DONE", "WAITING",
+                 "LATER", "CANCELLED", "CANCELED"]
+CLOSED_AT_START = {"DONE", "CANCELLED", "CANCELED"}
+
+def _git(*args, binary=False):
+    kw = {} if binary else {"text": True, "encoding": "utf-8", "errors": "replace"}
+    p = subprocess.run(["git", "-C", str(REPO), *args],
+                       capture_output=True, creationflags=_no_window, **kw)
+    if p.returncode:
+        raise RuntimeError(f"git {' '.join(args)} failed:\n{p.stderr}")
+    return p.stdout
+
+# --- snapshot at first 2026 commit touching journals/ ---
+commits = _git("log", "--reverse", "--format=%H",
+               "--since=2026-01-01 00:00:00", "--until=2026-12-31 23:59:59",
+               "--", NOTES).split()
+if not commits:
+    raise RuntimeError("no commits touching journals/ in 2026")
+first_sha = commits[0]
+
+tar = _git("archive", "--format=tar", first_sha, NOTES, binary=True)
+old_files = {}
+with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
+    for m in tf.getmembers():
+        if m.isfile() and m.name.endswith(".md"):
+            old_files[m.name] = tf.extractfile(m).read().decode("utf-8", "replace")
+
+# --- current working tree ---
+new_files = {str(p.relative_to(REPO)): p.read_text(encoding="utf-8", errors="replace")
+             for p in (REPO / NOTES).rglob("*.md")}
+
+# --- parse "- STATUS text" ---
+_names = "|".join(re.escape(s) for s in sorted(SANK_STATUSES, key=len, reverse=True))
+LINE_RE = re.compile(
+    rf"^\s*-\s*(?P<status>{_names})\b[:\-–—]?\s*(?P<text>.*)$",
+    re.IGNORECASE,
+)
+
+PRIORITY_RE     = re.compile(r"\[#[A-Za-z0-9]+\]")           # [#A] / [#B] / [#1]
+TRAILING_TAG_RE = re.compile(r"(?:\s+#[\w\-/]*[A-Za-z][\w\-/]*)+\s*$")
+
+def norm(text: str) -> str:
+    t = PRIORITY_RE.sub(" ", text)            # drop [#A] anywhere in the line
+    t = TRAILING_TAG_RE.sub("", t)            # drop trailing #tags (one or more)
+    return re.sub(r"\s+", " ", t).strip().casefold()
+
+MANUAL_MATCHES = Path.cwd() / "manual_matches.txt"
+ALIAS_TO_OLD = {}
+
+if MANUAL_MATCHES.exists():
+    for lineno, raw_line in enumerate(
+        MANUAL_MATCHES.read_text(encoding="utf-8").splitlines(), 1
+    ):
+        s = raw_line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if " => " not in s:
+            raise ValueError(
+                f"{MANUAL_MATCHES}:{lineno}: expected 'old text => current text'"
+            )
+        old_text, new_text = s.split(" => ", 1)
+        ALIAS_TO_OLD[norm(new_text)] = norm(old_text)
+
+def parse_items(files):
+    out = []
+    for path, text in files.items():
+        for lineno, line in enumerate(text.splitlines(), 1):
+            m = LINE_RE.match(line)
+            if m:
+                raw = m["text"].strip()
+                key = norm(raw) or f"<empty:{path}:{lineno}>"
+                status = m["status"].upper()
+                if status == "CANCELED":          # US spelling -> one node
+                    status = "CANCELLED"
+                out.append(dict(status=status, key=key, text=raw,
+                                path=path, lineno=lineno))
+    return out
+
+old = parse_items(old_files)
+cur = parse_items(new_files)
+
+old_open = defaultdict(list)
+old_closed = Counter()
+for it in old:
+    if it["status"] in CLOSED_AT_START:
+        old_closed[it["key"]] += 1
+    else:
+        old_open[it["key"]].append(it)
+
+flows = Counter()
+for it in cur:
+    k = it["key"]
+
+    # 1. exact normalized text match
+    if old_open.get(k):
+        old_open[k].pop()
+        flows[("open_jan", it["status"])] += 1
+        continue
+
+    # 2. manual alias: current key -> old key
+    old_k = ALIAS_TO_OLD.get(k)
+    if old_k and old_open.get(old_k):
+        old_open[old_k].pop()
+        flows[("open_jan", it["status"])] += 1
+        continue
+
+    # 3. item that was already closed before 2026
+    if old_closed[k]:
+        old_closed[k] -= 1
+        continue
+    if old_k and old_closed[old_k]:
+        old_closed[old_k] -= 1
+        continue
+
+    # 4. genuinely opened since Jan 2026
+    flows[("since_jan", it["status"])] += 1
+
+leftovers = [it for lst in old_open.values() for it in lst]
+if leftovers:
+    flows[("open_jan", "removed")] += len(leftovers)
+
+# --- write the "no longer listed" report ---
+first_date = _git("show", "-s", "--format=%cI", first_sha).strip()
+with OUT_TXT.open("w", encoding="utf-8") as fh:
+    fh.write(f"# Open at snapshot {first_sha[:10]} ({first_date})\n")
+    fh.write("# but no longer present in the current notes\n")
+    fh.write("# path:lineno<TAB>status<TAB>text<TAB>matched-key\n\n")
+    for it in sorted(leftovers, key=lambda d: (d["path"], d["lineno"])):
+        fh.write(f"{it['path']}:{it['lineno']}\t{it['status']}\t"
+                 f"{it['text']}\t{it['key']}\n")
+
+
+# --- Sankey -------------------------------------------------------------
+LEFT_LABELS = {"open_jan": "Open TODOs, Jan 2026",
+               "since_jan": "Opened since Jan 2026"}
+LEFT_COLOR  = {"open_jan": "#4d4d4d", "since_jan": "#b3b3b3"}
+
+def rgba(hex_color, alpha=0.35):
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return f"rgba({r},{g},{b},{alpha})"
+
+# "no longer listed" is reported to no_longer_listed.txt but not plotted
+FULL_LINKS = [(lk, rk, n) for (lk, rk), n in flows.items()
+              if n > 0 and rk != "removed"]
+
+# right-hand order is fixed by STATUS_ORDER (not by size)
+RIGHT_KEYS = [r for r in STATUS_ORDER
+              if any(rr == r for _, rr, _ in FULL_LINKS)]
+
+NODE_LABEL = {**LEFT_LABELS, **{r: r for r in RIGHT_KEYS}}
+NODE_COLOR = {**LEFT_COLOR,
+              **{r: STATUS_COLORS.get(r, "#cccccc") for r in RIGHT_KEYS}}
+
+NODE_PAD = 24
+PLOT_H   = 550.0                    # 570px height minus the 10px margins
+P        = NODE_PAD / PLOT_H        # padding, as a fraction of plot height
+
+
+def stack(keys, heights):
+    """top edge (0..1) of each key, stacked downward with gap P."""
+    out, y = {}, P
+    for k in keys:
+        out[k] = y
+        y += heights[k] + P
+    return out
+
+
+RIGHT_FULL  = {r: sum(n for (_, rr), n in flows.items() if rr == r)
+               for r in RIGHT_KEYS}
+RIGHT_SINCE = {r: sum(n for (l, rr), n in flows.items()
+                      if l == "since_jan" and rr == r) for r in RIGHT_KEYS}
+S_TOTAL = sum(n for (l, _), n in flows.items() if l == "since_jan")
+O_TOTAL = sum(n for l, _, n in FULL_LINKS if l == "open_jan")
+TOTAL   = S_TOTAL + O_TOTAL
+
+# ---------- slide 2 (full): the reference geometry ----------
+ky_full = (1 - (len(RIGHT_KEYS) - 1) * P) / TOTAL
+H_FULL  = {r: RIGHT_FULL[r] * ky_full for r in RIGHT_KEYS}
+ky_left = (1 - P) / TOTAL
+H_LEFT  = {"open_jan": O_TOTAL * ky_left, "since_jan": S_TOTAL * ky_left}
+
+TOP_LEFT  = stack(["open_jan", "since_jan"], H_LEFT)
+TOP_RIGHT = stack(RIGHT_KEYS, H_FULL)
+
+Y_FULL = {k: TOP_LEFT[k] + H_LEFT[k] / 2 for k in TOP_LEFT}
+Y_FULL.update({r: TOP_RIGHT[r] + H_FULL[r] / 2 for r in RIGHT_KEYS})
+
+# ---------- slide 1: same top edges, bars shorter (Jan flow -> ghost) ----------
+ky_since = (1 - len(RIGHT_KEYS) * P) / TOTAL
+H_SINCE  = {r: RIGHT_SINCE[r] * ky_since for r in RIGHT_KEYS}
+Y_SINCE  = {r: TOP_RIGHT[r] + H_SINCE[r] / 2 for r in RIGHT_KEYS}
+
+SINCE_LINKS = [(l, r, n) for l, r, n in FULL_LINKS if l == "since_jan"]
+GHOST   = "__ghost__"
+LABEL_X = 0.952                     # paper x where the right labels end
+
+
+def build_fig(show_open: bool) -> go.Figure:
+    if show_open:
+        keys  = ["open_jan", "since_jan"] + list(RIGHT_KEYS)
+        links = FULL_LINKS
+        ypos  = Y_FULL
+        shown = set(keys)
+    else:
+        keys  = ["open_jan", "since_jan"] + list(RIGHT_KEYS) + [GHOST]
+        links = SINCE_LINKS + [("open_jan", GHOST, O_TOTAL)]
+        ypos  = dict(Y_FULL)
+        ypos.update(Y_SINCE)
+        ypos[GHOST] = 1.0 - P - (O_TOTAL * ky_since) / 2
+        shown = {"since_jan"} | {r for r in RIGHT_KEYS if RIGHT_SINCE[r] > 0}
+
+    idx  = {k: i for i, k in enumerate(keys)}
+    xpos = {k: 0.02 if k in ("open_jan", "since_jan") else 0.98 for k in keys}
+
+    fig = go.Figure(go.Sankey(
+        arrangement="fixed",
+        node=dict(
+            # right-hand labels are annotations (fixed height), so they do
+            # not move between slides
+            label=[NODE_LABEL[k] if (k in shown and k not in RIGHT_KEYS)
+                   else "" for k in keys],
+            color=[NODE_COLOR.get(k, "rgba(0,0,0,0)") if k in shown
+                   else "rgba(0,0,0,0)" for k in keys],
+            x=[xpos[k] for k in keys],
+            y=[ypos[k] for k in keys],
+            pad=NODE_PAD, thickness=22, line=dict(width=0),
+        ),
+        link=dict(
+            source=[idx[l] for l, _, _ in links],
+            target=[idx[r] for _, r, _ in links],
+            value=[n for _, _, n in links],
+            color=[rgba(LEFT_COLOR[l]) if (show_open or l != "open_jan")
+                   else "rgba(0,0,0,0)" for l, _, _ in links],
+        ),
+    ))
+
+    # right-hand labels at a fixed height (the slide-2 centre), so they are
+    # pixel-identical on both slides even though the bars change height
+    fig.update_layout(annotations=[
+        dict(x=LABEL_X, xref="paper", xanchor="right",
+             y=1 - Y_FULL[r], yref="paper", yanchor="middle",
+             text=r, showarrow=False,
+             font=dict(size=15, color="black", family="sans-serif"))
+        for r in RIGHT_KEYS if show_open or RIGHT_SINCE[r] > 0
+    ])
+
+    fig.update_layout(
+        font=dict(size=15, color="black", family="sans-serif"),
+        margin=dict(l=10, r=10, t=10, b=10),
+        width=1000, height=570,
+        paper_bgcolor="white",
+    )
+    return fig
+
+
+sankey_since = build_fig(False)
+sankey_all   = build_fig(True)
+```
+
+
 ## Things Danny says
 
 ::: {.incremental}
@@ -99,7 +390,7 @@ todo_latest_s = f"{todo_latest:,}"            # "413" / "1,204" with separators
 
 
 
-##
+## It's actually gone down this year...
 
 ```{python}
 #| label: todo-trend
@@ -115,6 +406,17 @@ plt.show()
 
 ---
 
+# What happened in July?
+
+I started using an alternative software which didn't order my TODOs by date and so I saw lots of old TODOs...
+
+- 2025_03_30.md: DONE Talk to [[Katja]] about whether [[Radical Routes]] could offer digital services to member co-ops as a benefit of membership #[[Radical Routes/Digital WG]]
+- 2025_04_25.md DONE Think about whether the [AHRC Responsive Mode Curiosity Award](https://www.ukri.org/opportunity/ahrc-responsive-mode-curiosity-award/) could work for #[[Open Science Retreat/2026]]
+- 2025_05_28.md: DONE Update the canva board for Oxford folks
+- 2025_06_12.md: DONE Infiltrate [[RROx]]
+
+---
+
 ```{python}
 #| label: todo-per-day-data
 #| echo: false
@@ -125,7 +427,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-STATUSES = ["TODO", "DOING", "DONE", "WAITING", "DECIDE", "DECIDED", "LATER", "NEXT"]
+# order of the bars / legend — same list the Sankey uses
+STATUSES     = list(STATUS_ORDER)        # TODO, DOING, DONE, WAITING, LATER, CANCELLED
+CSV_STATUSES = STATUSES + ["CANCELED"]   # notes use both spellings
 
 here     = Path.cwd()
 csvp     = here / "todo_per_day.csv"
@@ -137,7 +441,7 @@ _no_window = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 proc = subprocess.run(
     [sys.executable, str(script), str(journals),
      "--start", "2026-01-01", "--end", "2026-12-31",
-     "--statuses", ",".join(STATUSES),
+     "--statuses", ",".join(CSV_STATUSES),
      "--csv", str(csvp)],
     capture_output=True, text=True, encoding="utf-8", errors="replace",
     creationflags=_no_window,
@@ -152,9 +456,12 @@ raw["date"] = pd.to_datetime(raw["file"].map(lambda p: Path(p).stem),
                              format="%Y_%m_%d", errors="coerce")
 raw = raw.dropna(subset=["date"])
 
-for s in STATUSES:
+for s in CSV_STATUSES:
     if s not in raw:
         raw[s] = 0
+
+# fold the two spellings into one column
+raw["CANCELLED"] = raw["CANCELLED"] + raw["CANCELED"]
 
 daily = raw.groupby("date")[STATUSES].sum()
 days  = pd.date_range("2026-01-01", "2026-12-31", freq="D")
@@ -194,18 +501,55 @@ import matplotlib.pyplot as plt
 
 fig, ax = plt.subplots(figsize=FIGSIZE)
 bottom = np.zeros(len(daily))
-for s in used:
-    ax.bar(daily.index, daily[s], bottom=bottom, width=1.0,
-           linewidth=0, label=s)
+bars_by_status = {}
+for s in used:                      # stacking order stays STATUS_ORDER
+    bars_by_status[s] = ax.bar(daily.index, daily[s], bottom=bottom,
+                               width=1.0, linewidth=0, label=s,
+                               color=STATUS_COLORS.get(s, "#888888"))
     bottom += daily[s].to_numpy()
 
 style_axes(ax, BAR_XLIM, "number of items", ymax=30)
-ax.legend(ncol=max(1, math.ceil(len(used) / 2)),   # => two rows
-          loc="upper left", fontsize=8, frameon=False)
+
+# matplotlib fills legends column-major, so feed it column-major order:
+# desired rows  ->  top: TODO DOING DONE / bottom: WAITING LATER CANCELLED
+desired = [s for s in STATUS_ORDER if s in bars_by_status]
+ncol  = 3
+nrows = math.ceil(len(desired) / ncol)
+ordered = [desired[row * ncol + col]
+           for col in range(ncol) for row in range(nrows)
+           if row * ncol + col < len(desired)]
+
+ax.legend([bars_by_status[s] for s in ordered], ordered,
+          ncol=ncol, loc="upper left", fontsize=8, frameon=False)
 plt.tight_layout()
 plt.show()
 ```
 
 ---
 
-`{python} total_line`
+```{python}
+#| label: sankey-since
+#| echo: false
+sankey_since.show(config={"displayModeBar": False})
+```
+
+---
+
+```{python}
+#| label: sankey-all
+#| echo: false
+sankey_all.show(config={"displayModeBar": False})
+```
+
+---
+
+```{python}
+#| label: sankey-all2
+#| echo: false
+print("S, O, TOTAL:", S_TOTAL, O_TOTAL, TOTAL)
+print("ky_full, ky_since:", round(ky_full, 4), round(ky_since, 4))
+print("slide1 tops :", {r: round(TOP_RIGHT[r], 3) for r in RIGHT_KEYS})
+print("slide1 cents:", {r: round(Y_SINCE[r], 3) for r in RIGHT_KEYS})
+
+```
+
