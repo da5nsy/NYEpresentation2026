@@ -1,11 +1,14 @@
 ---
-title: "2026"
-author: "Danny Garside"
+title: "Danny's TODO list: a 2026 adventure in digital note-taking"
 format:
   revealjs:
     fig-width: 6.5
     fig-height: 3.7
     fig-format: svg
+    scrollable: true
+    incremental: true
+execute:
+  cache: true
 ---
 
 ```{python}
@@ -416,13 +419,16 @@ sankey_all   = build_fig(True)
 
 ## Things Danny says
 
-::: {.incremental}
+```{python}
+#| echo: false
+#| output: asis
+print(f"""## Things Danny says
+
 1. Hi, I'm Danny
 2. In my spare time I write github issues
-3. My todo list has `{python} todo_latest_s` items on it
-4. ... and that's fine.
-:::
-
+3. My todo list has {todo_latest_s} items on it
+4. ... and that's fine.""")
+```
 
 
 ## It's actually gone down this year...
@@ -439,14 +445,63 @@ plt.tight_layout()
 plt.show()
 ```
 
+<!--
 # What happened in July?
 
 I started using an alternative software which didn't order my TODOs by date and so I saw lots of old TODOs...
+-->
 
-- 2025_03_30.md: DONE Talk to [[Katja]] about whether [[Radical Routes]] could offer digital services to member co-ops as a benefit of membership #[[Radical Routes/Digital WG]]
-- 2025_04_25.md DONE Think about whether the [AHRC Responsive Mode Curiosity Award](https://www.ukri.org/opportunity/ahrc-responsive-mode-curiosity-award/) could work for #[[Open Science Retreat/2026]]
-- 2025_05_28.md: DONE Update the canva board for Oxford folks
-- 2025_06_12.md: DONE Infiltrate [[RROx]]
+# The System
+
+- I take a lot of notes. 
+  - It's how I think.
+- I use an app called "**logseq**" where... 
+
+## 
+
+If I write the note:
+
+`TODO Read the wikipedia page on rhubarb`
+
+::: {.fragment}
+it automatically gets added to my TODO list.
+:::
+
+## 
+
+If I write the note:
+
+`TODO Read the wikipedia page on [[rhubarb]]`
+
+::: {.fragment}
+then it _also_ gets linked to from my the notes page about rhubarb (and if I had a specific TODO list about rhubarb then it would appear in that too...)
+:::
+
+##
+
+If I write the note:
+
+`TODO [#A] Read the wikipedia page on [[rhubarb]] #important`
+
+::: {.fragment}
+then it _also_ shows up on my daily journal page in the list of outstanding **urgent** TODOs (because of the `[#A]`) and the list of **important** TODOs (because of the `#important`).
+:::
+
+## 
+
+And it looks like this:
+
+![](img/TODORhubarb.png)
+
+::: {.fragment}
+And then when I click the tickbox it marks it as DONE and it looks like this: 
+
+![](img/DONERhubarb.png)
+:::
+
+::: {.fragment}
+_[satisfied face]_
+:::
 
 ---
 
@@ -574,7 +629,49 @@ sankey_since.show(config={"displayModeBar": False})
 sankey_all.show(config={"displayModeBar": False})
 ```
 
----
+# DONE [...] #important
 
+## Radical Routes
+- DONE Write a [[Radical Routes/Finance WG/budget setting]] proposal
+- DONE Write [[Radical Routes]] proposal about member payments rebate
+- DONE Make calculators for suggesting member payment levels #[[Radical Routes/Finance WG]]
 
+## Perennial
+- DONE Apply for a [[Radical Routes]] loan for [[Perennial Housing Co-op]]
+- DONE Make a website for [[Perennial Housing Co-op]]
+
+## 
+- DONE [[Open Science Retreat/2026/sponsorship]] 
+- DONE Finish the [[ARCTIC]] work I committed to
+- DONE Email [[asterisk.coop]], [[Corvus Coop]], [[morebrains.coop]], and [[RCM coop]] about all meeting up 
+- DONE Apply for the [[Co-operatives UK/Business Support Fund]] on behalf of [[RCM coop]] 
+
+# DOING [...] #important 
+
+## What am I close to finishing 🤞
+
+- DOING Proof-read the latest version of the [[Radical Routes]] [[How to start a housing co-op guide]] #[[RR/publicity WG]]
+- TODO Look into the [[London Federation of Housing Co-ops]] stuff 
+- TODO Follow up on Big Issue Invest 
+- DOING Read the latest version of the [[Radical Routes]] report #[[Lenders Round Table]]
+
+## What do I want to continue?
+
+- DOING Buy a house for [[Perennial Housing Co-op]]
+- TODO Big financial plan for [[Radical Routes]] #[[Radical Routes/Finance WG]]
+
+## What do I want to drop/pivot on?
+
+- DOING Build multi-language support into [[Turing Way]] 
+- DOING Create [[London Modern Queers]]
+- DOING Explore the development of a network of [[research co-ops]] #[[CoRes]]
+
+## New for 2027
+
+- TODO Reach financial balance #[[job hunting]]
+- DOING Organise the [[Lenders Round Table]] #[[Radical Routes/Investment WG]] #[[Radical Routes/Finance WG]] #important
+
+(less to-do-y)
+- Focus on my health
+- Meditate more
 
