@@ -1,0 +1,19 @@
+/* one long line: no wrapping, stays left-aligned, overhangs to the right */
+.reveal .slide .nowrap {
+  white-space: nowrap;
+  width: auto;
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
+  text-align: left;
+  overflow: visible;
+}
+
+/* let the overhang spill off the slide instead of producing a scrollbar */
+.reveal .slides,
+.reveal .slides > section {
+  overflow: visible;
+}
+.reveal {
+  overflow-x: hidden;
+}

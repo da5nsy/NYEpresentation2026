@@ -1,12 +1,15 @@
 ---
-title: "Danny's TODO list: a 2026 adventure in digital note-taking"
+title: "Danny's TODO list(s):<br> a 2026 retrospective"
 format:
   revealjs:
     fig-width: 6.5
     fig-height: 3.7
     fig-format: svg
+    width: 1280
+    height: 720
     scrollable: true
     incremental: true
+    css: custom.css
 execute:
   cache: true
 ---
@@ -45,13 +48,27 @@ LINE_XLIM = (pd.Timestamp("2026-01-01"), pd.Timestamp("2026-12-31"))
 BAR_XLIM  = (pd.Timestamp("2025-12-31 12:00"), pd.Timestamp("2026-12-31 12:00"))
 
 
-def style_axes(ax, xlim, ylabel, ymax=None):
+def style_axes(ax, xlim, ylabel, ymax=None, month_starts_grid=False):
     """Common axes styling: identical limits, ticks and grid on every plot."""
     ax.set_xlim(*xlim)
     if ymax is not None:
         ax.set_ylim(0, ymax)
-    ax.set_xticks(MONTH_CENTRES)
-    ax.set_xticklabels(MONTH_LABELS)
+
+    if month_starts_grid:
+        # grid lines on month boundaries (major ticks, unlabelled) ...
+        ax.set_xticks(MONTH_STARTS[1:])
+        ax.set_xticklabels([])
+        ax.tick_params(axis="x", which="major", length=0)
+        # ... month names still centred (minor ticks, labelled)
+        ax.set_xticks(MONTH_CENTRES, minor=True)
+        ax.set_xticklabels(MONTH_LABELS, minor=True)
+        ax.tick_params(axis="x", which="minor", length=3,
+                       labelsize=plt.rcParams["xtick.labelsize"])
+        ax.grid(False, which="minor")
+    else:
+        ax.set_xticks(MONTH_CENTRES)
+        ax.set_xticklabels(MONTH_LABELS)
+
     ax.set_ylabel(ylabel)
     ax.grid(True, which="major", axis="both", alpha=0.4, linewidth=0.6)
     ax.set_axisbelow(True)          # grid behind the bars / line
@@ -265,7 +282,7 @@ with OUT_TXT.open("w", encoding="utf-8") as fh:
 # --- Sankey -------------------------------------------------------------
 LEFT_LABELS = {"open_jan": "Open TODOs, Jan 2026",
                "since_jan": "Opened since Jan 2026"}
-LEFT_COLOR  = {"open_jan": "#4d4d4d", "since_jan": "#b3b3b3"}
+LEFT_COLOR  = {"open_jan": "#b3b3b3", "since_jan": "#4d4d4d"}
 
 def rgba(hex_color, alpha=0.35):
     h = hex_color.lstrip("#")
@@ -280,12 +297,8 @@ FULL_LINKS = [(lk, rk, n) for (lk, rk), n in flows.items()
 RIGHT_KEYS = [r for r in STATUS_ORDER
               if any(rr == r for _, rr, _ in FULL_LINKS)]
 
-NODE_LABEL = {**LEFT_LABELS, **{r: r for r in RIGHT_KEYS}}
-NODE_COLOR = {**LEFT_COLOR,
-              **{r: STATUS_COLORS.get(r, "#cccccc") for r in RIGHT_KEYS}}
-
 NODE_PAD = 24
-PLOT_H   = 550.0                    # 570px height minus the 10px margins
+PLOT_H = 620.0        # height minus the 20px of top+bottom margins
 P        = NODE_PAD / PLOT_H        # padding as a fraction of plot height
 
 GHOST    = "__ghost__"              # invisible node that soaks up the Jan flow
@@ -307,6 +320,14 @@ RIGHT_SINCE = {r: sum(n for (l, rr), n in flows.items()
 S_TOTAL = sum(n for l, _, n in FULL_LINKS if l == "since_jan")
 O_TOTAL = sum(n for l, _, n in FULL_LINKS if l == "open_jan")
 TOTAL   = S_TOTAL + O_TOTAL
+
+NODE_LABEL = dict(LEFT_LABELS)
+NODE_LABEL["open_jan"]  = f"TODO<br>(Pre-2026)<br>({O_TOTAL:,})"
+NODE_LABEL["since_jan"] = f"TODO<br>(2026)<br>({S_TOTAL:,})"
+NODE_LABEL.update({r: r for r in RIGHT_KEYS})
+
+NODE_COLOR = {**LEFT_COLOR,
+              **{r: STATUS_COLORS.get(r, "#cccccc") for r in RIGHT_KEYS}}
 
 # ---- one global scale for both slides ----------------------------------
 # plotly's ky = min over columns of (1 - (n_col - 1)*P) / column total.
@@ -337,10 +358,26 @@ Y_SINCE[GHOST] = P + (O_TOTAL * KY) / 2   # the space freed at the top
 
 SINCE_LINKS = [(l, r, n) for l, r, n in FULL_LINKS if l == "since_jan"]
 
+def right_label(r, show_open):
+    """status name plus the count that bar actually carries on that slide."""
+    n = RIGHT_FULL[r] if show_open else RIGHT_SINCE[r]
+    return f"{r} ({n:,})"
+
 LABEL_X = 0.955          # paper x, just right of the bars (bars centred at 0.93)
 LABEL_Y = {r: (Y_SINCE[r] if RIGHT_SINCE[r] > 0 else Y_FULL[r])
            for r in RIGHT_KEYS}   # slide-1 ribbon centres; fallback for
                                   # statuses that exist only on slide 2
+LEFT_LABEL_X = 0.065               # paper x, just left of the left bars (centred at 0.11)
+LEFT_Y = {"open_jan": Y_FULL["open_jan"],
+          "since_jan": Y_FULL["since_jan"]}     # identical on both slides
+
+
+def left_label(k, show_open):
+    """text for the left-hand annotations; None where the node isn't drawn."""
+    if k == "open_jan" and not show_open:
+        return None
+    return NODE_LABEL[k]           # reuses your current wording, incl. the <br>
+
 try:
     import plotly as _pl
     _SORT_KW = {"sort": "input"} if int(_pl.__version__.split(".")[0]) >= 7 else {}
@@ -368,13 +405,12 @@ def build_fig(show_open: bool) -> go.Figure:
     links = sorted(links, key=lambda t: (ypos[t[0]], ypos[t[1]]))
 
     idx  = {k: i for i, k in enumerate(keys)}
-    xpos = {k: 0.02 if k in ("open_jan", "since_jan") else 0.93 for k in keys}
+    xpos = {k: 0.11 if k in ("open_jan", "since_jan") else 0.93 for k in keys}
 
     fig = go.Figure(go.Sankey(
         arrangement="fixed",
         node=dict(
-            label=[NODE_LABEL.get(k, "") if (k in shown and k not in RIGHT_KEYS)
-                   else "" for k in keys],
+            label=["" for k in keys],
             color=[NODE_COLOR.get(k, "rgba(0,0,0,0)") if k in shown
                    else "rgba(0,0,0,0)" for k in keys],
             x=[xpos[k] for k in keys],
@@ -393,21 +429,27 @@ def build_fig(show_open: bool) -> go.Figure:
         ),
     ))
 
-    # right-hand labels: annotations, pinned to the slide-1 ribbon centres, so
-    # the text is pixel-identical on both slides
-    fig.update_layout(annotations=[
-        dict(x=LABEL_X, xref="paper", xanchor="left",
-             y=1 - LABEL_Y[r], yref="paper", yanchor="middle",
-             text=r, showarrow=False,
-             font=dict(size=SANK_FONT, color="black",
-                       family="Arial, Helvetica, sans-serif"))
-        for r in RIGHT_KEYS if show_open or RIGHT_SINCE[r] > 0
-    ])
+    anns = [dict(x=LEFT_LABEL_X, xref="paper", xanchor="right",
+                 y=1 - LEFT_Y[k], yref="paper", yanchor="middle",
+                 text=left_label(k, show_open), showarrow=False,
+                 align="right",                      # <-- add this
+                 font=dict(size=SANK_FONT, color="black",
+                           family="Arial, Helvetica, sans-serif"))
+            for k in ("open_jan", "since_jan") if left_label(k, show_open)]
+
+    anns += [dict(x=LABEL_X, xref="paper", xanchor="left",
+                  y=1 - LABEL_Y[r], yref="paper", yanchor="middle",
+                  text=right_label(r, show_open), showarrow=False,
+                  font=dict(size=SANK_FONT, color="black",
+                            family="Arial, Helvetica, sans-serif"))
+             for r in RIGHT_KEYS if show_open or RIGHT_SINCE[r] > 0]
+
+    fig.update_layout(annotations=anns)
 
     fig.update_layout(
         font=dict(size=SANK_FONT, color="black", family="Arial, Helvetica, sans-serif"),
-        margin=dict(l=10, r=160, t=10, b=10),
-        width=1000, height=570,
+        margin=dict(l=100, r=190, t=10, b=10),
+        width=1280, height=640,
         paper_bgcolor="white",
     )
     return fig
@@ -451,43 +493,49 @@ plt.show()
 I started using an alternative software which didn't order my TODOs by date and so I saw lots of old TODOs...
 -->
 
-# The System
+## The System
 
 - I take a lot of notes. 
   - It's how I think.
 - I use an app called "**logseq**" where... 
 
-## 
+## Example
 
 If I write the note:
 
+::: {.nowrap}
 `TODO Read the wikipedia page on rhubarb`
+:::
 
 ::: {.fragment}
 it automatically gets added to my TODO list.
 :::
 
-## 
+## Example
 
 If I write the note:
 
+::: {.nowrap}
 `TODO Read the wikipedia page on [[rhubarb]]`
+:::
 
 ::: {.fragment}
 then it _also_ gets linked to from my the notes page about rhubarb (and if I had a specific TODO list about rhubarb then it would appear in that too...)
 :::
 
-##
+## Example
 
 If I write the note:
 
+::: {.nowrap}
 `TODO [#A] Read the wikipedia page on [[rhubarb]] #important`
+:::
 
 ::: {.fragment}
 then it _also_ shows up on my daily journal page in the list of outstanding **urgent** TODOs (because of the `[#A]`) and the list of **important** TODOs (because of the `#important`).
 :::
 
-## 
+## Example
 
 And it looks like this:
 
@@ -573,7 +621,7 @@ daily_total = daily[used].sum(axis=1)
 
 fig, ax = plt.subplots(figsize=FIGSIZE)
 ax.bar(daily.index, daily_total, width=1.0, linewidth=0, color="black")
-style_axes(ax, BAR_XLIM, "number of items", ymax=30)
+style_axes(ax, BAR_XLIM, "number of items", ymax=30, month_starts_grid=True)
 plt.tight_layout()
 plt.show()
 ```
@@ -596,7 +644,7 @@ for s in used:                      # stacking order stays STATUS_ORDER
                                color=STATUS_COLORS.get(s, "#888888"))
     bottom += daily[s].to_numpy()
 
-style_axes(ax, BAR_XLIM, "number of items", ymax=30)
+style_axes(ax, BAR_XLIM, "number of items", ymax=30, month_starts_grid=True)
 
 # matplotlib fills legends column-major, so feed it column-major order:
 # desired rows  ->  top: TODO DOING DONE / bottom: WAITING LATER CANCELLED
@@ -670,8 +718,13 @@ sankey_all.show(config={"displayModeBar": False})
 
 - TODO Reach financial balance #[[job hunting]]
 - DOING Organise the [[Lenders Round Table]] #[[Radical Routes/Investment WG]] #[[Radical Routes/Finance WG]] #important
+- (less to-do-y)
+  - Focus on my health
+  - Meditate more
+  
+## The friends we made along the way
 
-(less to-do-y)
-- Focus on my health
-- Meditate more
+Turns out not all the important things are actually captured in the todo lists...
+
+
 
